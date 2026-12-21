@@ -180,13 +180,25 @@ function taskFromParse(p, raw) {
 }
 
 function parseOptions(source) {
-  const opts = { title: "Today's Agenda", days: 14 };
+  const opts = { title: "Today's Agenda", days: 14, hideHeader: false, hideTitle: false };
   (source || '').split('\n').forEach((line) => {
     const m = line.match(/^\s*([a-zA-Z]+)\s*:\s*(.+?)\s*$/);
     if (!m) return;
     const k = m[1].toLowerCase();
     if (k === 'title') opts.title = m[2];
     else if (k === 'days') opts.days = Math.max(1, parseInt(m[2], 10) || 14);
+    else if (k === 'date') {
+      const date = moment(m[2].trim(), 'YYYY-MM-DD', true);
+      if (date.isValid()) opts.date = date.format('YYYY-MM-DD');
+    }
+    else if (k === 'hideheader') {
+      const v = m[2].trim().toLowerCase();
+      opts.hideHeader = v === 'true' || v === 'yes' || v === '1';
+    }
+    else if (k === 'hidetitle') {
+      const v = m[2].trim().toLowerCase();
+      opts.hideTitle = v === 'true' || v === 'yes' || v === '1';
+    }
     else if (k === 'events') {
       const v = m[2].trim().toLowerCase();
       opts.events = v === 'true' || v === 'yes' || v === '1';
@@ -783,14 +795,13 @@ class AgendaController {
     this.collapsed = new Set(); // section labels the user has collapsed
   }
 
-  relDate(dateStr) {
+  relDate(dateStr, reference = moment().startOf('day')) {
     const d = moment(dateStr, ['YYYY-MM-DD', moment.ISO_8601]);
-    const today = moment().startOf('day');
-    const diff = d.clone().startOf('day').diff(today, 'days');
+    const diff = d.clone().startOf('day').diff(reference, 'days');
     if (diff === 0) return 'Today';
     if (diff === 1) return 'Tomorrow';
     if (diff === -1) return 'Yesterday';
-    return d.year() === today.year() ? d.format('MMM D') : d.format('MMM D, YYYY');
+    return d.year() === reference.year() ? d.format('MMM D') : d.format('MMM D, YYYY');
   }
 
   sameDay(dateStr, m) {
@@ -839,7 +850,9 @@ class AgendaController {
     const cfg = this.plugin.getConfig();
     const all = this.plugin.getTasks(cfg);
     const active = all.filter((t) => !t.done);
-    const today = moment().startOf('day');
+    const today = this.opts.date
+      ? moment(this.opts.date, 'YYYY-MM-DD', true).startOf('day')
+      : moment().startOf('day');
     const todayStr = today.format('YYYY-MM-DD');
     // Finished today: a completed task stamped today, or a recurring occurrence dated today.
     const doneToday = all.filter((t) => (t.done && t.completed && t.completed.slice(0, 10) === todayStr)
@@ -855,7 +868,7 @@ class AgendaController {
       eventBuckets = this.plugin.bucketCalendarEvents(
         this.plugin.getCalendarEvents(),
         todayStr,
-        !!this.plugin.settings.hideFinishedEventsToday
+        !!this.plugin.settings.hideFinishedEventsToday && today.isSame(moment(), 'day')
       );
     }
 
@@ -874,20 +887,20 @@ class AgendaController {
     el.empty();
     const root = el.createDiv({ cls: 'fw-agenda' });
 
-    const now = moment();
-    const dl = root.createDiv({ cls: 'fw-agenda__dateline' });
-    dl.createSpan({ text: now.format('MMMM') });
-    dl.createSpan({ cls: 'fw-sep', text: '•' });
-    dl.createSpan({ text: now.format('D') });
-    dl.createSpan({ cls: 'fw-sep', text: '•' });
-    dl.createSpan({ text: now.format('YYYY') });
-    if (doneToday) {
+    if (!this.opts.hideHeader) {
+      const dl = root.createDiv({ cls: 'fw-agenda__dateline' });
+      dl.createSpan({ text: today.format('MMMM') });
       dl.createSpan({ cls: 'fw-sep', text: '•' });
-      dl.createSpan({ cls: 'fw-agenda__done', text: `${doneToday} done` });
+      dl.createSpan({ text: today.format('D') });
+      dl.createSpan({ cls: 'fw-sep', text: '•' });
+      dl.createSpan({ text: today.format('YYYY') });
+      if (doneToday) {
+        dl.createSpan({ cls: 'fw-sep', text: '•' });
+        dl.createSpan({ cls: 'fw-agenda__done', text: `${doneToday} done` });
+      }
     }
 
-    root.createDiv({ cls: 'fw-agenda__title', text: this.opts.title });
-
+    if (!this.opts.hideTitle) root.createDiv({ cls: 'fw-agenda__title', text: this.opts.title });
     // clickable, colored stat tiles that filter the list
     const stats = root.createDiv({ cls: 'fw-agenda__stats' });
     const tile = (num, label, key) => {
@@ -1075,8 +1088,9 @@ class AgendaController {
       meta.createSpan({ cls: 'fw-sep', text: '·' });
     };
     // Order is fixed: scheduled (when you'll do it) before due (when it's owed).
-    if (task.scheduled) part('scheduled', this.relDate(task.scheduled));
-    if (task.due) part('due', this.relDate(task.due));
+    const reference = this.opts.date ? moment(this.opts.date, 'YYYY-MM-DD', true).startOf('day') : moment().startOf('day');
+    if (task.scheduled) part('scheduled', this.relDate(task.scheduled, reference));
+    if (task.due) part('due', this.relDate(task.due, reference));
     if (task.priority && task.priority !== 'none') {
       part('priority', (cfg.prioMap[task.priority] && cfg.prioMap[task.priority].label) || task.priority);
     }

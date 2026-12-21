@@ -38,11 +38,17 @@ Optional settings inside the block:
     title: This Week
     days: 7
     events: true
+    date: 2026-12-25
+    hideHeader: true
+    hideTitle: true
     ```
 
 - `title` — the header shown under the date line (default: `Today's Agenda`).
 - `days` — how many days ahead to include (default: `14`).
 - `events` — `true` / `false` to show or hide TaskNotes calendar events in this block (overrides the plugin setting).
+- `date` — an ISO date (`YYYY-MM-DD`) to use as the agenda day instead of today. Omit it to use today.
+- `hideHeader` — `true` / `false` to hide or show the date line above the title (default: `false`).
+- `hideTitle` — `true` / `false` to hide or show the title (default: `false`).
 
 
 ## Settings
