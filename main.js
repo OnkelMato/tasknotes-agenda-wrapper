@@ -180,7 +180,7 @@ function taskFromParse(p, raw) {
 }
 
 function parseOptions(source) {
-  const opts = { title: "Today's Agenda", days: 14, hideHeader: false, hideTitle: false };
+  const opts = { title: "Today's Agenda", days: 14, hideHeader: false, hideTitle: false, showFinishedTasks: false };
   (source || '').split('\n').forEach((line) => {
     const m = line.match(/^\s*([a-zA-Z]+)\s*:\s*(.+?)\s*$/);
     if (!m) return;
@@ -202,6 +202,10 @@ function parseOptions(source) {
     else if (k === 'events') {
       const v = m[2].trim().toLowerCase();
       opts.events = v === 'true' || v === 'yes' || v === '1';
+    }
+    else if (k === 'showfinishedtasks') {
+      const v = m[2].trim().toLowerCase();
+      opts.showFinishedTasks = v === 'true' || v === 'yes' || v === '1';
     }
   });
   return opts;
@@ -854,6 +858,12 @@ class AgendaController {
       ? moment(this.opts.date, 'YYYY-MM-DD', true).startOf('day')
       : moment().startOf('day');
     const todayStr = today.format('YYYY-MM-DD');
+    const finishedOnDate = (t) => t.done && (
+      (t.completed && t.completed.slice(0, 10) === todayStr) || t.instances.includes(todayStr)
+    );
+    const listedTasks = this.opts.showFinishedTasks
+      ? active.concat(all.filter(finishedOnDate))
+      : active;
     // Finished today: a completed task stamped today, or a recurring occurrence dated today.
     const doneToday = all.filter((t) => (t.done && t.completed && t.completed.slice(0, 10) === todayStr)
       || t.instances.includes(todayStr)).length;
@@ -877,9 +887,13 @@ class AgendaController {
     const past = (d) => d && moment(d, ['YYYY-MM-DD', moment.ISO_8601]).isBefore(today, 'day');
     const overdue = active.filter((t) => past(t.due));
     const unplanned = active.filter((t) => !t.due && !t.scheduled);
+    const listedOverdue = listedTasks.filter((t) => past(t.due));
+    const listedUnplanned = listedTasks.filter((t) => !t.due && !t.scheduled);
     // Scheduled for a day that's gone and still open: it carries into today rather than
     // falling between sections. Overdue tasks already have a home, so they stay there.
     const todoToday = active.filter((t) => this.sameDay(t.scheduled, today) || this.sameDay(t.due, today)
+      || (past(t.scheduled) && !past(t.due)));
+    const listedToday = listedTasks.filter((t) => this.sameDay(t.scheduled, today) || this.sameDay(t.due, today)
       || (past(t.scheduled) && !past(t.due)));
     const todayEvents = eventsFor(today);
 
@@ -947,28 +961,28 @@ class AgendaController {
 
     // list — filtered by the active tile, or the full agenda
     if (this.filter === 'todo') {
-      todoToday.length
-        ? this.renderSection(root, 'Today', todoToday, cfg, false)
+      listedToday.length
+        ? this.renderSection(root, 'Today', listedToday, cfg, false)
         : this.empty(root, 'No tasks for today.');
     } else if (this.filter === 'events') {
       todayEvents.length
         ? this.renderSection(root, 'Events', todayEvents, cfg, false)
         : this.empty(root, 'Nothing on the calendar today.');
     } else if (this.filter === 'overdue') {
-      overdue.length ? this.renderSection(root, 'Overdue', overdue, cfg, true) : this.empty(root, 'Nothing overdue.');
+      listedOverdue.length ? this.renderSection(root, 'Overdue', listedOverdue, cfg, true) : this.empty(root, 'Nothing overdue.');
     } else if (this.filter === 'unplanned') {
-      unplanned.length ? this.renderSection(root, 'Unplanned', unplanned, cfg, false, true) : this.empty(root, 'No unplanned tasks.');
+      listedUnplanned.length ? this.renderSection(root, 'Unplanned', listedUnplanned, cfg, false, true) : this.empty(root, 'No unplanned tasks.');
     } else {
       let any = false;
-      if (unplanned.length) { this.renderSection(root, 'Unplanned', unplanned, cfg, false, true); any = true; }
-      if (overdue.length) { this.renderSection(root, 'Overdue', overdue, cfg, true); any = true; }
+      if (listedUnplanned.length) { this.renderSection(root, 'Unplanned', listedUnplanned, cfg, false, true); any = true; }
+      if (listedOverdue.length) { this.renderSection(root, 'Overdue', listedOverdue, cfg, true); any = true; }
       // Show once: a task lands only in the first section it qualifies for; its other
       // date still reads in the meta line, so nothing is lost by dropping the repeat.
       const once = !!this.plugin.settings.showOnce;
-      const shown = new Set(overdue);
+      const shown = new Set(listedOverdue);
       for (let i = 0; i < this.opts.days; i++) {
         const day = today.clone().add(i, 'days');
-        let items = i === 0 ? todoToday : active.filter((t) => this.sameDay(t.scheduled, day) || this.sameDay(t.due, day));
+        let items = i === 0 ? listedToday : listedTasks.filter((t) => this.sameDay(t.scheduled, day) || this.sameDay(t.due, day));
         if (once) {
           items = items.filter((t) => !shown.has(t));
           items.forEach((t) => shown.add(t));
@@ -1046,13 +1060,14 @@ class AgendaController {
   }
 
   renderTask(root, task, cfg) {
-    const row = root.createDiv({ cls: 'fw-task' });
+    const row = root.createDiv({ cls: 'fw-task' + (task.done ? ' is-done' : '') });
     const dots = row.createDiv({ cls: 'fw-task__dots' });
     const statusColor = (cfg.statusMap[task.status] && cfg.statusMap[task.status].color) || '#808080';
     const prioColor = (cfg.prioMap[task.priority] && cfg.prioMap[task.priority].color) || '#cccccc';
     const statusEl = dots.createDiv({ cls: 'fw-task__status' });
     statusEl.style.borderColor = statusColor;
-    statusEl.setAttribute('aria-label', 'Toggle done');
+    if (task.done) statusEl.style.backgroundColor = statusColor;
+    statusEl.setAttribute('aria-label', task.done ? 'Mark as not done' : 'Mark as done');
     statusEl.addEventListener('click', async (e) => {
       e.stopPropagation();
       await this.plugin.toggleStatus(task, cfg);
@@ -1064,6 +1079,7 @@ class AgendaController {
 
     const body = row.createDiv({ cls: 'fw-task__body' });
     const titleEl = body.createDiv({ cls: 'fw-task__title', text: task.title });
+    if (task.done) titleEl.style.textDecoration = 'line-through';
     titleEl.addEventListener('click', (e) => this.plugin.openTask(task.file, e));
     // Chromium fires `auxclick`, not `click`, for the middle button, and its own
     // mousedown default starts autoscroll — so both handlers are needed.
